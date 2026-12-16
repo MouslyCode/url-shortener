@@ -20,3 +20,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: echo "deploy here"
+
+  notify:
+    needs: [test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify n8n
+        env:
+          N8N_WEBHOOK_URL: ${{ secrets.N8N_WEBHOOK_URL}}
+        run: |
+          curl -X POST "$N8N_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d '{"repo":"${{ github.repository }}","status":"${{ needs.test.result }}","author":"${{ github.actor }}","commit":"${{ github.sha }}"}'
