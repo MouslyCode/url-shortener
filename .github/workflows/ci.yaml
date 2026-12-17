@@ -13,23 +13,49 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build Image
+        run: docker build -t url-shortener:${{ github.sha }} .
+      - name: Smoke Test
+        run: |
+          docker run -d --name app -p 8080:8080 url-shortener:${{ github.sha }}
+          for i in $(seq 1 10); do
+            if curl -fs http://localhost:8080/health; then
+              echo "Health check passed"
+              exit 0
+            fi
+            echo "Health check failed, retrying..."
+            sleep 1
+          done
+          docker logs app
+          exit 1
+
       
   deploy:
-    needs: test
+    needs: [test, build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - run: echo "deploy here"
 
   notify:
-    needs: [test]
+    needs: [test, build]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Notify n8n
         env:
-          N8N_WEBHOOK_URL: ${{ secrets.N8N_WEBHOOK_URL}}
+          N8N_WEBHOOK_URL: ${{ secrets.N8N_WEBHOOK_URL }}
         run: |
+          STATUS=success
+          if [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.build.result }}" != "success" ]; then
+            STATUS=failure
+          fi
           curl -X POST "$N8N_WEBHOOK_URL" \
             -H "Content-Type: application/json" \
-            -d '{"repo":"${{ github.repository }}","status":"${{ needs.test.result }}","author":"${{ github.actor }}","commit":"${{ github.sha }}"}'
+            -d "{\"repo\":\"${{ github.repository }}\",\"status\":\"$STATUS\",\"author\":\"${{ github.actor }}\",\"commit\":\"${{ github.sha }}\"}"
